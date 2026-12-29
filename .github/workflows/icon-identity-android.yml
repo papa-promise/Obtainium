@@ -1,0 +1,117 @@
+name: Verify Obtainium icon identity on Android
+
+on:
+  push:
+    branches:
+      - verify/obtainium-icon-3693
+
+permissions:
+  contents: read
+
+jobs:
+  widget:
+    if: github.repository == 'papa-promise/Obtainium'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          submodules: true
+          persist-credentials: false
+      - name: Compare baseline and patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .flutter rev-parse HEAD)" = 'ae9b586f34a8443573f82ef57c3bf914a908cbf7'
+          export PATH="$PWD/.flutter/bin:$PATH"
+          flutter pub get
+          icon='lib/components/app_list_tile.dart'
+          backup="$RUNNER_TEMP/obtainium-patched-app-list-tile.dart"
+          baseline_log="$RUNNER_TEMP/obtainium-widget-baseline.log"
+          cp "$icon" "$backup"
+          trap 'cp "$backup" "$icon"' EXIT
+          git show '6d104b8a485e03a9c6d9ef8b6986f55b5291cc2e:lib/components/app_list_tile.dart' > "$icon"
+          if flutter test test/app_list_icon_identity_test.dart --reporter expanded > "$baseline_log" 2>&1; then
+            cat "$baseline_log"
+            echo 'Unexpected baseline success: stale frame not reproduced.' >&2
+            exit 1
+          fi
+          cat "$baseline_log"
+          grep -F 'a list row does not keep the previous app icon while decoding' "$baseline_log"
+          grep -E 'Expected:[[:space:]]+null' "$baseline_log"
+          grep -E 'Actual:.*(Image|image)' "$baseline_log"
+          cp "$backup" "$icon"
+          flutter analyze --no-pub lib/components/app_list_tile.dart test/app_list_icon_identity_test.dart
+          flutter test test/app_list_icon_identity_test.dart --reporter expanded
+
+  emulator:
+    if: github.repository == 'papa-promise/Obtainium'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+
+      - name: Prepare exact Flutter and Android toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .flutter rev-parse HEAD)" = 'ae9b586f34a8443573f82ef57c3bf914a908cbf7'
+          printf 'JAVA_HOME=%s\n' "$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME_21_X64/bin" "$PWD/.flutter/bin" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          sdk_bin="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk_bin/sdkmanager" --install             'platform-tools' 'emulator' 'platforms;android-37.0'             'ndk;28.2.13676358' 'system-images;android-36;google_apis;x86_64'
+          printf 'no\n' | "$sdk_bin/avdmanager" create avd             --name icon-check --package 'system-images;android-36;google_apis;x86_64'
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |             sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+
+      - name: Compare unchanged icon widget and patched icon widget
+        shell: bash
+        run: |
+          set -euo pipefail
+          android_log="$RUNNER_TEMP/obtainium-avd.log"
+          "$ANDROID_HOME/emulator/emulator" -avd icon-check -port 5554 -accel on             -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect             >"$android_log" 2>&1 &
+          emu_pid=$!
+          icon='lib/components/app_list_tile.dart'
+          backup="$RUNNER_TEMP/obtainium-patched-app-list-tile.dart"
+          cp "$icon" "$backup"
+          trap 'cp "$backup" "$icon"; adb -s emulator-5554 emu kill || true; kill "$emu_pid" 2>/dev/null || true' EXIT
+
+          timeout 240 adb -s emulator-5554 wait-for-device
+          for _ in {1..100}; do
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then
+              break
+            fi
+            sleep 3
+          done
+          if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" != 1 ]]; then
+            cat "$android_log" >&2
+            exit 1
+          fi
+          adb -s emulator-5554 shell input keyevent 82
+          flutter pub get
+          run_device_test() {
+            flutter test integration_test/app_list_icon_identity_device_test.dart               -d emulator-5554 --flavor normal --no-enable-impeller --reporter expanded
+          }
+
+          git show '6d104b8a485e03a9c6d9ef8b6986f55b5291cc2e:lib/components/app_list_tile.dart' > "$icon"
+          baseline_log="$RUNNER_TEMP/obtainium-baseline.log"
+          if run_device_test > "$baseline_log" 2>&1; then
+            cat "$baseline_log"
+            echo 'Unexpected baseline success: stale frame not reproduced.' >&2
+            exit 1
+          fi
+          cat "$baseline_log"
+          grep -F 'a list row does not keep the previous app icon while decoding' "$baseline_log"
+          grep -E 'Expected:[[:space:]]+null' "$baseline_log"
+          grep -E 'Actual:.*(Image|image)' "$baseline_log"
+
+          cp "$backup" "$icon"
+          run_device_test
