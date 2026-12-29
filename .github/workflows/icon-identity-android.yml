@@ -95,14 +95,18 @@ jobs:
           cp "$icon" "$backup"
           trap 'cp "$backup" "$icon"; adb -s emulator-5554 emu kill || true; kill "$emu_pid" 2>/dev/null || true' EXIT
 
-          timeout 400 adb -s emulator-5554 wait-for-device
+          adb start-server
           for _ in {1..160}; do
-            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then
+            if ! kill -0 "$emu_pid" 2>/dev/null; then
+              cat "$android_log" >&2
+              exit 1
+            fi
+            if [[ "$(timeout 8 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
               break
             fi
             sleep 3
           done
-          if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" != 1 ]]; then
+          if [[ "$(timeout 8 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" != 1 ]]; then
             cat "$android_log" >&2
             exit 1
           fi
