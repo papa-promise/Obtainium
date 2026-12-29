@@ -74,22 +74,29 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |             sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          test -r /dev/kvm && test -w /dev/kvm
+          sudo udevadm settle
+          if [[ -c /dev/kvm ]]; then
+            sudo chmod a+rw /dev/kvm
+          fi
 
       - name: Compare unchanged icon widget and patched icon widget
         shell: bash
         run: |
           set -euo pipefail
           android_log="$RUNNER_TEMP/obtainium-avd.log"
-          "$ANDROID_HOME/emulator/emulator" -avd icon-check -port 5554 -accel on             -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect             >"$android_log" 2>&1 &
+          accel=off
+          if [[ -r /dev/kvm && -w /dev/kvm ]] && "$ANDROID_HOME/emulator/emulator" -accel-check; then
+            accel=on
+          fi
+          "$ANDROID_HOME/emulator/emulator" -avd icon-check -port 5554 -accel "$accel"             -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect             >"$android_log" 2>&1 &
           emu_pid=$!
           icon='lib/components/app_list_tile.dart'
           backup="$RUNNER_TEMP/obtainium-patched-app-list-tile.dart"
           cp "$icon" "$backup"
           trap 'cp "$backup" "$icon"; adb -s emulator-5554 emu kill || true; kill "$emu_pid" 2>/dev/null || true' EXIT
 
-          timeout 240 adb -s emulator-5554 wait-for-device
-          for _ in {1..100}; do
+          timeout 400 adb -s emulator-5554 wait-for-device
+          for _ in {1..160}; do
             if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then
               break
             fi
