@@ -24,6 +24,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C .flutter rev-parse HEAD)" = 'ae9b586f34a8443573f82ef57c3bf914a908cbf7'
+          git -C .flutter fetch --depth 1 origin tag 3.50.1
+          test "$(git -C .flutter rev-parse refs/tags/3.50.1)" = "$(git -C .flutter rev-parse HEAD)"
           export PATH="$PWD/.flutter/bin:$PATH"
           flutter pub get
           icon='lib/components/app_list_tile.dart'
@@ -61,6 +63,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C .flutter rev-parse HEAD)" = 'ae9b586f34a8443573f82ef57c3bf914a908cbf7'
+          git -C .flutter fetch --depth 1 origin tag 3.50.1
+          test "$(git -C .flutter rev-parse refs/tags/3.50.1)" = "$(git -C .flutter rev-parse HEAD)"
           printf 'JAVA_HOME=%s\n' "$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           printf '%s\n' "$JAVA_HOME_21_X64/bin" "$PWD/.flutter/bin" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           export JAVA_HOME="$JAVA_HOME_21_X64"
